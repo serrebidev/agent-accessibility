@@ -199,5 +199,21 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(missing.exists())  # a writable connect would create it
 
 
+    def test_claude_picker_skips_tool_only_logs_and_titles_past_tool_results(self):
+        folder = self.home / '.claude/projects/project'
+        folder.mkdir(parents=True)
+        tool_use = {'type': 'assistant', 'message': {'role': 'assistant', 'content': [
+            {'type': 'tool_use', 'id': 't1', 'name': 'Bash', 'input': {}}]}}
+        tool_result = {'type': 'user', 'message': {'role': 'user', 'content': [
+            {'type': 'tool_result', 'tool_use_id': 't1', 'content': 'output'}]}}
+        real = {'type': 'user', 'message': {'role': 'user', 'content': 'Actual question'}}
+        (folder / 'tool-only.jsonl').write_text(
+            json.dumps(tool_use) + '\n' + json.dumps(tool_result), encoding='utf-8')
+        (folder / 'session.jsonl').write_text(
+            '\n'.join(json.dumps(r) for r in (tool_result, tool_use, real)), encoding='utf-8')
+        threads = self.store.local_threads('claude', self.home)
+        self.assertEqual([thread['title'] for thread in threads], ['Actual question'])
+
+
 if __name__ == '__main__':
     unittest.main()
