@@ -93,7 +93,12 @@ def local_threads(provider, home=None):
                         continue
                     threads.append({'id': row['id'], 'title': row.get('name') or row['title'] or row['id'],
                                     'detail': row.get('cwd') or '', 'path': row.get('rollout_path') or '',
-                                    'home': str(home), 'sort': row.get(recency) or 0})
+                                    # *_ms columns are milliseconds; JSONL
+                                    # mtimes below are seconds. Normalise to
+                                    # seconds so migrated threads do not
+                                    # always outrank unmigrated ones.
+                                    'home': str(home),
+                                    'sort': (row.get(recency) or 0) / (1000 if recency and recency.endswith('_ms') else 1)})
         for path in root.glob('sessions/**/*.jsonl'):
             header = next(records(path), {})
             meta = header.get('payload') or {}
@@ -218,7 +223,10 @@ def codex_changes(home, cursors):
             previous = (cursors or {}).get(sid, {'ordinal': 0, 'pending': []})
             pending = previous['pending']
             result[sid] = {'ordinal': high, 'pending': []}
-            if cursors is None or high < previous['ordinal']:
+            # A thread first seen after the initial baseline is baselined
+            # too: its pre-existing completed rows are history, not news.
+            # Pending rows are still recorded, so their completion is read.
+            if cursors is None or sid not in cursors or high < previous['ordinal']:
                 if 'completed_at_ms' in columns:
                     result[sid]['pending'] = [row[0] for row in db.execute(
                         'SELECT rollout_ordinal FROM thread_items WHERE thread_id=? AND completed_at_ms IS NULL',

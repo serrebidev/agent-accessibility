@@ -54,12 +54,12 @@ def _column_or_null(columns, name):
 
 
 def _connect(path):
-	try:
-		return sqlite3.connect(
-			"file:" + path.replace("\\", "/") + "?mode=ro", uri=True, timeout=0.25
-		)
-	except Exception:
-		return sqlite3.connect(path, timeout=0.25)
+	# Read-only, with no writable fallback: this is another app's live
+	# store, and a plain connect could create a missing file or write
+	# journal/WAL state. Callers already skip a database that will not open.
+	return sqlite3.connect(
+		"file:" + path.replace("\\", "/") + "?mode=ro", uri=True, timeout=0.25
+	)
 
 
 def _project_databases(config_dir):
