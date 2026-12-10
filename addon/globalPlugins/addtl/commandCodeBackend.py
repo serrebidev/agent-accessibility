@@ -48,6 +48,19 @@ def _firstExisting(paths):
 	return None
 
 
+def _activitySeconds(value):
+	"""Epoch seconds from a renderer timestamp in seconds or milliseconds."""
+	try:
+		number = float(value)
+	except (TypeError, ValueError):
+		return 0.0
+	if number <= 0:
+		return 0.0
+	# Seconds are ~1.8e9 and milliseconds ~1.8e12 today; 1e11 splits them
+	# with millennia of headroom either way.
+	return number / 1000.0 if number > 1e11 else number
+
+
 def _folderLabel(path):
 	"""Last path component, falling back to the whole path for drive roots."""
 	trimmed = (path or "").rstrip("/\\")
@@ -86,7 +99,8 @@ class CommandCodeBackend(TranscriptBackend):
 		try:
 			with open(path, encoding="utf-8") as handle:
 				data = json.load(handle)
-			self._state = data.get("appState") or {}
+			state = data.get("appState") if isinstance(data, dict) else None
+			self._state = state if isinstance(state, dict) else {}
 			self._stateKey = key
 		except Exception as e:
 			log.warning("Command Code: could not read app-state.json: %s", e)
@@ -99,6 +113,8 @@ class CommandCodeBackend(TranscriptBackend):
 		"""id -> thread record, from the renderer's cached thread list."""
 		threads = {}
 		for thread in self._appState().get("threads") or []:
+			if not isinstance(thread, dict):
+				continue
 			thread_id = thread.get("id")
 			if thread_id:
 				threads[thread_id] = thread
@@ -126,7 +142,19 @@ class CommandCodeBackend(TranscriptBackend):
 				except OSError:
 					continue
 				found.append((name[:-len(".jsonl")], path))
-		return found
+		# The same thread id can exist under more than one project slug.
+		# Keep the most recently written transcript rather than whichever
+		# glob happened to return first, and list the thread once.
+		best = {}
+		for thread_id, path in found:
+			try:
+				modified = os.path.getmtime(path)
+			except OSError:
+				continue
+			current = best.get(thread_id)
+			if current is None or (modified, path) > current[0]:
+				best[thread_id] = ((modified, path), path)
+		return [(thread_id, best[thread_id][1]) for thread_id in sorted(best)]
 
 	def _transcriptPath(self, thread_id):
 		for found_id, path in self._transcriptPaths():
@@ -146,10 +174,13 @@ class CommandCodeBackend(TranscriptBackend):
 						record = json.loads(line)
 					except ValueError:
 						continue
-					if record.get("type") != "message":
+					if not isinstance(record, dict) or record.get("type") != "message":
 						continue
-					message = record.get("message") or {}
-					role_raw = (message.get("role") or "").lower()
+					message = record.get("message")
+					if not isinstance(message, dict):
+						continue
+					role = message.get("role")
+					role_raw = role.lower() if isinstance(role, str) else ""
 					if role_raw not in ("user", "assistant"):
 						continue
 					texts, thoughts = [], []
@@ -160,15 +191,17 @@ class CommandCodeBackend(TranscriptBackend):
 								continue
 							kind = part.get("type")
 							if kind == "text":
-								value = part.get("text") or ""
+								value = part.get("text")
 							elif kind in ("thinking", "reasoning"):
-								value = part.get("thinking") or part.get("text") or ""
+								value = part.get("thinking") or part.get("text")
+								if not isinstance(value, str):
+									continue
 								if value.strip():
 									thoughts.append(value.strip())
 								continue
 							else:
 								continue
-							if value.strip():
+							if isinstance(value, str) and value.strip():
 								texts.append(value.strip())
 					elif isinstance(content, str) and content.strip():
 						texts.append(content.strip())
@@ -194,14 +227,21 @@ class CommandCodeBackend(TranscriptBackend):
 			return []
 		messages = []
 		for record in thread.get("messages") or []:
-			role_raw = (record.get("role") or "").lower()
+			if not isinstance(record, dict):
+				continue
+			role = record.get("role")
+			role_raw = role.lower() if isinstance(role, str) else ""
 			if role_raw not in ("user", "assistant"):
 				continue
-			text = (record.get("content") or record.get("responseContent") or "").strip()
+			raw = record.get("content") or record.get("responseContent")
+			text = raw.strip() if isinstance(raw, str) else ""
 			if not text:
 				parts = []
 				for item in record.get("items") or []:
-					value = (item.get("text") or "").strip()
+					if not isinstance(item, dict):
+						continue
+					raw = item.get("text")
+					value = raw.strip() if isinstance(raw, str) else ""
 					if value:
 						parts.append(value)
 				text = "\n".join(parts)
@@ -242,9 +282,9 @@ class CommandCodeBackend(TranscriptBackend):
 		activity = {}
 		for thread_id, thread in state_threads.items():
 			titles[thread_id] = (thread.get("title") or "").strip()
-			activity[thread_id] = (
-				thread.get("lastActivityAt") or thread.get("updatedAt") or 0
-			) / 1000.0
+			activity[thread_id] = _activitySeconds(
+				thread.get("lastActivityAt") or thread.get("updatedAt")
+			)
 
 		threads = []
 		for thread_id, path in self._transcriptPaths():
@@ -299,23 +339,28 @@ class CommandCodeBackend(TranscriptBackend):
 
 	def _titleFromTranscript(self, path):
 		for record in self._headerRecords(path):
-			if record.get("type") != "message":
+			if not isinstance(record, dict) or record.get("type") != "message":
 				continue
-			message = record.get("message") or {}
-			if (message.get("role") or "").lower() != "user":
+			message = record.get("message")
+			if not isinstance(message, dict):
+				continue
+			role = message.get("role")
+			if not isinstance(role, str) or role.lower() != "user":
 				continue
 			content = message.get("content")
 			if not isinstance(content, list):
 				continue
 			for part in content:
 				if isinstance(part, dict) and part.get("type") == "text":
-					text = " ".join((part.get("text") or "").split())
+					raw = part.get("text")
+					text = " ".join(raw.split()) if isinstance(raw, str) else ""
 					if text:
 						return text[:80]
 		return ""
 
 	def _cwdFromTranscript(self, path):
 		for record in self._headerRecords(path):
-			if record.get("type") == "session":
-				return record.get("cwd") or ""
+			if isinstance(record, dict) and record.get("type") == "session":
+				cwd = record.get("cwd")
+				return cwd if isinstance(cwd, str) else ""
 		return ""

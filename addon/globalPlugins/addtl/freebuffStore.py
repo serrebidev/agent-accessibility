@@ -30,6 +30,7 @@ import glob
 import json
 import os
 import sys
+from urllib.parse import quote
 
 try:
 	import globalPluginHandler
@@ -54,12 +55,12 @@ def _column_or_null(columns, name):
 
 
 def _connect(path):
-	try:
-		return sqlite3.connect(
-			"file:" + path.replace("\\", "/") + "?mode=ro", uri=True, timeout=0.25
-		)
-	except Exception:
-		return sqlite3.connect(path, timeout=0.25)
+	# Read-only only: a plain connect fallback could create or modify a
+	# database in another app's store. Percent-encode the path so a ? or #
+	# in a project folder cannot truncate the URI or drop mode=ro; keep the
+	# slashes and a Windows drive colon.
+	uri = "file:" + quote(path.replace("\\", "/"), safe="/:") + "?mode=ro"
+	return sqlite3.connect(uri, uri=True, timeout=0.25)
 
 
 def _project_databases(config_dir):

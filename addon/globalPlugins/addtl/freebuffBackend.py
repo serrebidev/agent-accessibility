@@ -44,7 +44,7 @@ class FreebuffBackend(TranscriptBackend):
 
 	def __init__(self, plugin=None):
 		super().__init__(plugin)
-		self._pythonExe = None
+		self._pythonCommand = None
 		# What the last background read returned; threads is None until the
 		# list has been read once.
 		self._snapshotMessages = []
@@ -59,9 +59,9 @@ class FreebuffBackend(TranscriptBackend):
 	# System Python discovery (cached)
 	# ------------------------------------------------------------------
 
-	def _getPythonExe(self):
-		if self._pythonExe:
-			return self._pythonExe
+	def _getPythonCommand(self):
+		if self._pythonCommand:
+			return self._pythonCommand
 		candidates = ["python", "python3", "py"]
 		for pattern in (
 			os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Python", "Python3*", "python.exe"),
@@ -71,9 +71,10 @@ class FreebuffBackend(TranscriptBackend):
 		for exe in candidates:
 			if not exe:
 				continue
-			test_cmd = [exe, "-c", "import sqlite3"]
-			if exe == "py":
-				test_cmd = ["py", "-3", "-c", "import sqlite3"]
+			# The launcher needs -3 to pick Python 3; cache the whole
+			# command that was tested, not just the executable name.
+			command = ["py", "-3"] if exe == "py" else [exe]
+			test_cmd = command + ["-c", "import sqlite3"]
 			try:
 				proc = subprocess.run(
 					test_cmd,
@@ -84,9 +85,9 @@ class FreebuffBackend(TranscriptBackend):
 			except Exception:
 				continue
 			if proc.returncode == 0:
-				self._pythonExe = exe
-				self._dbg("python: using", exe)
-				return exe
+				self._pythonCommand = command
+				self._dbg("python: using", " ".join(command))
+				return command
 		self._dbg("python: none found")
 		return None
 
@@ -98,11 +99,11 @@ class FreebuffBackend(TranscriptBackend):
 		helper = os.path.join(os.path.dirname(__file__), "freebuffStore.py")
 		if not os.path.isfile(helper):
 			self._dbg("helper missing:", helper)
-			return {}
-		python_exe = self._getPythonExe()
-		if not python_exe:
-			return {}
-		cmd = [python_exe, helper, _CONFIG_DIR]
+			return None
+		python_command = self._getPythonCommand()
+		if not python_command:
+			return None
+		cmd = python_command + [helper, _CONFIG_DIR]
 		if list_mode:
 			cmd.append("--list")
 		try:
@@ -115,15 +116,16 @@ class FreebuffBackend(TranscriptBackend):
 			)
 		except Exception as e:
 			self._dbg("helper error:", e)
-			return {}
+			return None
 		if proc.returncode != 0:
 			self._dbg("helper exit", proc.returncode, (proc.stderr or "")[:300])
-			return {}
+			return None
 		try:
-			return json.loads((proc.stdout or "").strip() or "{}")
+			data = json.loads((proc.stdout or "").strip() or "{}")
 		except ValueError as e:
 			self._dbg("helper json error:", e)
-			return {}
+			return None
+		return data if isinstance(data, dict) else None
 
 	# ------------------------------------------------------------------
 	# Background reads (worker thread only)
@@ -134,6 +136,10 @@ class FreebuffBackend(TranscriptBackend):
 			self._dbg("config dir missing:", _CONFIG_DIR)
 			return [], ""
 		data = self._runHelper()
+		if data is None:
+			# An error, not an empty store: _finish keeps the prior
+			# snapshot and its read time instead of caching a wipe.
+			raise RuntimeError("Freebuff store helper failed")
 		messages = data.get("messages") or []
 		thread_id = data.get("thread_id") or ""
 		self._dbg("loadMessages: thread=%s messages=%d" % (thread_id, len(messages)))
@@ -141,6 +147,8 @@ class FreebuffBackend(TranscriptBackend):
 
 	def _readThreads(self):
 		data = self._runHelper(list_mode=True)
+		if data is None:
+			raise RuntimeError("Freebuff store helper failed")
 		threads = []
 		for thread in data.get("threads") or []:
 			project_path = (thread.get("projectPath") or "").rstrip("/\\")

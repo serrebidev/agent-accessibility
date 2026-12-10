@@ -38,6 +38,9 @@ _TREE_WALK_DEPTH = 25
 _TREE_MAX_NODES = 6000
 _TREE_WALK_BUDGET_S = 2.5
 _TREE_PARTIAL_LIMIT = 5
+# The debug log carries titles and message excerpts; keep one bounded file
+# plus one rotated backup rather than appending forever.
+_DEBUG_LOG_MAX_BYTES = 512 * 1024
 
 
 class TranscriptBackend(object):
@@ -94,6 +97,11 @@ class TranscriptBackend(object):
 
 	def _dbg(self, *args):
 		try:
+			try:
+				if os.path.getsize(self._debugPath) >= _DEBUG_LOG_MAX_BYTES:
+					os.replace(self._debugPath, self._debugPath + ".1")
+			except OSError:
+				pass
 			with open(self._debugPath, "a", encoding="utf-8") as handle:
 				handle.write(time.strftime("%H:%M:%S") + "  "
 					+ "  ".join(str(a) for a in args) + "\n")
