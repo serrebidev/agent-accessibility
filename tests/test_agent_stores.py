@@ -183,5 +183,28 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(missing.exists())  # a writable connect would create it
 
 
+    def test_antigravity_bad_step_does_not_lose_the_transcript(self):
+        def varint(n):
+            data = bytearray()
+            while n > 127:
+                data.append((n & 127) | 128)
+                n >>= 7
+            return bytes(data) + bytes([n])
+        def field(n, value):
+            return varint(n * 8 + 2) + varint(len(value)) + value
+        path = self.home / 'conversation.db'
+        with sqlite3.connect(path) as db:
+            db.execute('CREATE TABLE steps (idx INTEGER, step_type INTEGER, step_payload BLOB)')
+            db.executemany('INSERT INTO steps VALUES (?,?,?)', [
+                (0, 5, field(10, field(26, b'Question'))),
+                (1, 15, b'\x0a\xff'),  # truncated payload
+                (2, 15, field(20, field(1, b'\xff\xfe'))),  # not UTF-8
+                (3, 15, 'text, not a blob'),
+                (4, 15, field(20, field(1, b'Answer')))])
+        db.close()
+        self.assertEqual([m['text'] for m in self.store.agy_messages(path)],
+                         ['Question', 'Answer'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -181,16 +181,23 @@ def agy_messages(path):
     with closing(connect(path)) as db:
         for kind, payload in db.execute('SELECT step_type, step_payload FROM steps '
                                         'WHERE step_type IN (5,15) ORDER BY idx'):
-            # Installed Antigravity schema: userInput=10, modelResponse=20.
-            for field, value in proto_fields(payload or b''):
-                if field != (10 if kind == 5 else 20) or not isinstance(value, bytes):
-                    continue
-                parts = dict(proto_fields(value))
-                text = parts.get(26 if kind == 5 else 1, b'')
-                thought = parts.get(3, b'') if kind == 15 else b''
-                if isinstance(text, bytes) and isinstance(thought, bytes) and (text or thought):
-                    messages.append(message('user' if kind == 5 else 'assistant',
-                                            text.decode('utf-8'), thought.decode('utf-8')))
+            if not isinstance(payload, bytes):
+                continue
+            try:
+                # Installed Antigravity schema: userInput=10, modelResponse=20.
+                for field, value in proto_fields(payload):
+                    if field != (10 if kind == 5 else 20) or not isinstance(value, bytes):
+                        continue
+                    parts = dict(proto_fields(value))
+                    text = parts.get(26 if kind == 5 else 1, b'')
+                    thought = parts.get(3, b'') if kind == 15 else b''
+                    if isinstance(text, bytes) and isinstance(thought, bytes) and (text or thought):
+                        messages.append(message('user' if kind == 5 else 'assistant',
+                                                text.decode('utf-8'), thought.decode('utf-8')))
+            except ValueError:
+                # A truncated, unsupported, or non-UTF-8 step is skipped
+                # rather than guessed at; the rest of the transcript loads.
+                continue
     return messages
 
 
