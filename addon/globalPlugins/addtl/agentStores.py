@@ -152,12 +152,22 @@ def local_messages(provider, thread):
 
 def cli_json(args):
     binary = shutil.which('muse-cli') or str(Path.home() / '.local/bin/muse-cli.exe')
-    result = subprocess.run([binary] + args, capture_output=True, encoding='utf-8',
-                            errors='replace', timeout=45,
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    try:
+        result = subprocess.run([binary] + args, capture_output=True, encoding='utf-8',
+                                errors='replace', timeout=45,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except FileNotFoundError:
+        raise RuntimeError('muse-cli is not installed.')
     if result.returncode:
         raise RuntimeError('muse-cli could not read history. Check its sign-in.')
-    return json.loads(result.stdout)
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        raise RuntimeError('muse-cli returned unreadable history.')
+    if not isinstance(data, list):
+        raise RuntimeError('muse-cli returned unreadable history.')
+    # One odd entry must not lose the whole listing or transcript.
+    return [item for item in data if isinstance(item, dict)]
 
 
 def select_thread(threads, selected):

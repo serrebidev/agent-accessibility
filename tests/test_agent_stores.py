@@ -175,5 +175,21 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(missing.exists())  # a writable connect would create it
 
 
+    def test_museai_cli_rejects_odd_payloads_and_skips_odd_entries(self):
+        def run(stdout):
+            return mock.Mock(returncode=0, stdout=stdout)
+        with mock.patch.object(self.store.shutil, 'which', return_value='muse-cli'):
+            with mock.patch.object(self.store.subprocess, 'run',
+                                   return_value=run('[{"session_id": "a"}, "junk", 3]')):
+                self.assertEqual(self.store.cli_json(['threads']), [{'session_id': 'a'}])
+            for stdout in ('{"error": "nope"}', 'not json'):
+                with mock.patch.object(self.store.subprocess, 'run', return_value=run(stdout)):
+                    with self.assertRaises(RuntimeError):
+                        self.store.cli_json(['threads'])
+            with mock.patch.object(self.store.subprocess, 'run', side_effect=FileNotFoundError):
+                with self.assertRaisesRegex(RuntimeError, 'not installed'):
+                    self.store.cli_json(['threads'])
+
+
 if __name__ == '__main__':
     unittest.main()
