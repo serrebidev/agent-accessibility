@@ -173,5 +173,20 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(missing.exists())  # a writable connect would create it
 
 
+
+    def test_muse_messages_tolerates_stale_paths_and_odd_payloads(self):
+        self.assertEqual(self.store.muse_messages(None), [])
+        self.assertEqual(self.store.muse_messages(str(self.home / 'gone.jsonl')), [])
+        log = self.home / 'session.jsonl'
+        records = [
+            {'payload': {'kind': 'run', 'event': {'kind': 'inbox_item_queued',
+             'source': 'user_steer', 'payload': 'not-a-dict', 'body': 'Steer text'}}},
+            {'payload': {'kind': 'run', 'event': {'kind': 'assistant_message_committed',
+             'text': 'Answer'}}},
+        ]
+        log.write_text('\n'.join(json.dumps(r) for r in records), encoding='utf-8')
+        self.assertEqual([m['text'] for m in self.store.muse_messages(str(log))],
+                         ['Steer text', 'Answer'])
+
 if __name__ == '__main__':
     unittest.main()

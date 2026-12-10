@@ -138,6 +138,10 @@ def local_messages(provider, thread):
 
 
 def muse_messages(path):
+    if not path or not os.path.isfile(path):
+        # A stale session-index row (log rotated away, or no path) reads
+        # as an empty transcript instead of failing the whole snapshot.
+        return []
     messages = []
     for record in records(path):
         payload = record.get('payload') or {}
@@ -155,7 +159,9 @@ def muse_messages(path):
         elif kind == 'inbox_item_queued':
             source = event.get('source')
             if source == 'user_steer' or isinstance(source, dict) and source.get('source') == 'user_steer':
-                inner = event.get('payload') or {}
+                inner = event.get('payload')
+                if not isinstance(inner, dict):
+                    inner = {}
                 role, text = 'user', inner.get('prompt') or event.get('body')
         if isinstance(text, str) and text.strip():
             messages.append(message(role, text))
