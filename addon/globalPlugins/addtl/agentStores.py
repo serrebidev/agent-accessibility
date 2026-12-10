@@ -122,9 +122,19 @@ def local_threads(provider, home=None):
                     part = record.get('message') or {}
                     if not isinstance(part, dict) or part.get('role') not in ('user', 'assistant'):
                         continue
+                    text = content_text(part.get('content'))
+                    content = part.get('content')
+                    thinking = any(isinstance(c, dict) and c.get('type') in ('thinking', 'reasoning')
+                                   and str(c.get('thinking') or c.get('text') or '').strip()
+                                   for c in content) if isinstance(content, list) else False
+                    if not text and not thinking:
+                        # Tool calls and tool results are not readable
+                        # messages: a tool-only log stays out of the picker,
+                        # and a leading tool result does not steal the title.
+                        continue
                     has_message = True
-                    if part['role'] == 'user':
-                        title = content_text(part.get('content'))[:160] or title
+                    if part['role'] == 'user' and text:
+                        title = text[:160]
                         break
                 if not has_message:
                     continue
